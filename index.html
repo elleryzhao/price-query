@@ -269,6 +269,7 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
 #calcPanel .rule{background:var(--cardtint);border-left:3px solid var(--cyan);padding:8px 11px;font-size:12.3px;
   color:var(--sub);margin:8px 0 0;border-radius:0 5px 5px 0;line-height:1.65}
 #calcPanel .best{color:#2E7D5B;font-weight:700}
+#calcPanel .pn{color:var(--sub);font-size:11px;font-weight:400;margin-left:2px}
 #calcPanel .note{font-size:12.3px;color:var(--sub);line-height:1.85}
 #calcPanel .note b{color:var(--ink)}
 #calcPanel .note ol{margin:6px 0 10px;padding-left:20px}
@@ -710,8 +711,9 @@ function renderResults() {
     dh += '<div class="sum"><span>' + first.prov + " ② 拆多面板合计 <small>（" + first.kPanels + " 个面板）</small></span><b>" +
       (first.multi === null || first.multi === undefined ? "—" : money(first.multi)) + "</b></div>";
     const avg = v => (v === null || v === undefined) ? "—" : money(r2(v / state.n)) + " 元";
+    const mLabel = "② 拆多面板" + (first.multi === null || first.multi === undefined ? "" : "（" + first.kPanels + " 个面板）");
     dh += '<div class="note" style="margin-top:4px">每项均值：① 单面板 ' + avg(first.single) +
-      " ／ ② 拆多面板 " + avg(first.multi) + "</div>";
+      " ／ " + mLabel + " " + avg(first.multi) + "</div>";
   } else {
     dh += '<div class="sum"><span>' + first.prov + " 合计 <small>（" + unitTxt + "）</small></span><b>" +
       (first.total === null ? "—" : money(first.total)) + "</b></div>";
@@ -747,8 +749,11 @@ function renderResults() {
     if (isPanel) {
       const c1 = (r.single !== null && r.single !== undefined && r.single === minSingle) ? "best" : "";
       const c2 = (r.multi !== null && r.multi !== undefined && r.multi === minMulti) ? "best" : "";
+      /* 多面板价后括号标注实际拆成几个面板 */
+      const mCell = (r.multi === null || r.multi === undefined) ? "—"
+        : money(r.multi) + "<span class='pn'>（" + r.kPanels + " 个面板）</span>";
       th += "<td class='num " + c1 + "'>" + dash(r.single) + "</td>" +
-        "<td class='num " + c2 + "'>" + dash(r.multi) + "</td>" +
+        "<td class='num " + c2 + "'>" + mCell + "</td>" +
         "<td class='num'>" + r.qty + "</td>" +
         "<td style='font-size:11.5px;color:var(--sub)'>" + ruleText(r) + "</td></tr>";
     } else {
@@ -857,7 +862,7 @@ function exportDetail() {
   res.forEach(r => {
     if (it.mode === "panel") {
       rows.push([r.prov, "① 单面板合计", (r.single === null || r.single === undefined) ? "无法测算" : money(r.single) + " 元"]);
-      rows.push([r.prov, "② 拆多面板合计", (r.multi === null || r.multi === undefined) ? "无法测算" : money(r.multi) + " 元"]);
+      rows.push([r.prov, "② 拆多面板合计（" + r.kPanels + " 个面板）", (r.multi === null || r.multi === undefined) ? "无法测算" : money(r.multi) + " 元"]);
     } else {
       rows.push([r.prov, "— 合计（" + r.qty + "）", r.total === null ? "未设此项" : money(r.total) + " 元"]);
     }
