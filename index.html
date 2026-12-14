@@ -368,7 +368,7 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
         <div class="card-b" id="cdetail"><div class="empty">选择项目与省份后自动计算</div></div>
       </div>
       <div class="card">
-        <div class="card-h">各省横向对比 <small>按合计升序 · 点击行查看该省明细</small></div>
+        <div class="card-h">各省横向对比 <small>按合计升序（测序类按单面板 / 拆多面板两口径较低者排序）· 点击行查看该省明细</small></div>
         <div class="card-b" style="padding:0"><div id="ccompare"></div></div>
       </div>
       <div class="card">
@@ -399,7 +399,7 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
               <br>① 单面板集中检测：全部靶标装在 1 个面板内，按「单个面板每增 X 个，按 Y% 叠加」计价，受「每面板收费不超过 A 元」约束；
               <br>② 拆成多面板：每面板满一个基础单位，按「每增加一个面板按 Y% 叠加」计价，受单次封顶与面板数上限约束。</li>
             <li>各省多面板条款分四类：写「按一个面板计费」的（如江西、北京、河北），拆面板不加价；写「按面板数量收费」的（如山东 188），每面板收全价；写「每增一个面板按 X%」的按比例；只写「按一定比例、各地定封顶线」的标为不可算。</li>
-            <li>两套口径常不等价（如浙江 190、150 种：单面板 600 元，拆 3 个面板 750 元），页面并列显示，实际按实验室上机方式确定。</li>
+            <li>两套口径常不等价（如浙江 190、150 种：单面板 600 元，拆 3 个面板 750 元），页面把两个价格<b>并列列出</b>，不合成单一「较高者」数字，实际按实验室上机方式取用。</li>
           </ol>
           <b>四、项目级封顶</b>
           <ol>
@@ -409,7 +409,8 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
           </ol>
           <b>五、导出</b>
           <ol>
-            <li>「导出对比 CSV」一省一行：主项单价、加收/扩展合计、综合单价、计价数量、折扣、合计、适用规则。</li>
+            <li>「导出对比 CSV」一省一行：按项计价的给主项单价、加收/扩展合计、综合单价、计价数量、折扣、合计、适用规则；
+              测序类给主项单价、加收/扩展合计、① 单面板合计、② 拆多面板合计、单位数与两者各自的每项均值。</li>
             <li>「导出明细 CSV」逐省逐行给出算式，便于复核。</li>
           </ol>
           <div class="rule">本页为按原文字面的测算工具，不替代各省正式价格文件。实际收费以当地医保部门公布的项目价格与计价说明为准。</div>
@@ -430,6 +431,11 @@ const state = { item: ITEMS[0].seq, provs: new Set(PROVS), n: 5, subs: new Set()
 const money = v => (v === null || v === undefined || isNaN(v)) ? "—" :
   (Math.round(v * 100) / 100).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 const r2 = v => Math.round(v * 100) / 100;
+/* 排序键：测序类两种上机口径并列，按其中较低者排序（仅用于排序） */
+const sortVal = r => {
+  if (r.sortKey !== null && r.sortKey !== undefined) return r.sortKey;
+  return (r.total === null || r.total === undefined) ? 1e18 : r.total;
+};
 const curItem = () => ITEMS.find(x => x.seq === state.item);
 
 function ljRate(n) {
@@ -597,7 +603,9 @@ function calc(prov) {
   out.P = P; out.subSum = subSum; out.subParts = parts; out.Pc = r2(P + subSum);
   out.effN = effN; out.units = units; out.kPanels = kPanels;
   out.single = single; out.multi = multiV;
-  out.total = (single !== null && multiV !== null) ? Math.max(single, multiV) : (single !== null ? single : multiV);
+  /* 两种上机口径并列呈现，不合成单一数值；total 置空，排序用 sortKey */
+  out.total = null;
+  out.sortKey = (single !== null && multiV !== null) ? Math.min(single, multiV) : (single !== null ? single : multiV);
   out.qty = effN + " → " + units + " 单位" + (rem > 0 ? "（余 " + rem + " 不计）" : "");
   return out;
 }
@@ -686,7 +694,7 @@ function renderResults() {
     return;
   }
   const results = list.map(p => calc(p));
-  results.sort((a, b) => (a.total === null ? 1e18 : a.total) - (b.total === null ? 1e18 : b.total));
+  results.sort((a, b) => sortVal(a) - sortVal(b));
 
   const first = (state.focus && results.find(x => x.prov === state.focus)) || results[0];
   let dh = "";
@@ -701,10 +709,9 @@ function renderResults() {
       (first.single === null || first.single === undefined ? "—" : money(first.single)) + "</b></div>";
     dh += '<div class="sum"><span>' + first.prov + " ② 拆多面板合计 <small>（" + first.kPanels + " 个面板）</small></span><b>" +
       (first.multi === null || first.multi === undefined ? "—" : money(first.multi)) + "</b></div>";
-    if (first.total !== null) {
-      dh += '<div class="note" style="margin-top:4px">按较高者 ' + money(first.total) + " 元；每项均值 " +
-        money(r2(first.total / state.n)) + " 元</div>";
-    }
+    const avg = v => (v === null || v === undefined) ? "—" : money(r2(v / state.n)) + " 元";
+    dh += '<div class="note" style="margin-top:4px">每项均值：① 单面板 ' + avg(first.single) +
+      " ／ ② 拆多面板 " + avg(first.multi) + "</div>";
   } else {
     dh += '<div class="sum"><span>' + first.prov + " 合计 <small>（" + unitTxt + "）</small></span><b>" +
       (first.total === null ? "—" : money(first.total)) + "</b></div>";
@@ -714,13 +721,19 @@ function renderResults() {
   }
   $("detail").innerHTML = dh;
 
-  const best = results.find(x => x.total !== null);
-  const bestVal = best ? best.total : null;
   const isPanel = it.mode === "panel";
+  const pickMin = k => {
+    const arr = results.map(r => r[k]).filter(v => v !== null && v !== undefined);
+    return arr.length ? Math.min.apply(null, arr) : null;
+  };
+  const minSingle = isPanel ? pickMin("single") : null;
+  const minMulti = isPanel ? pickMin("multi") : null;
+  const best = isPanel ? null : results.find(x => x.total !== null);
+  const bestVal = best ? best.total : null;
   let th = isPanel
     ? "<table><thead><tr><th>省份</th><th style='text-align:right'>主项单价</th><th style='text-align:right'>加收/扩展</th>" +
-      "<th style='text-align:right'>① 单面板</th><th style='text-align:right'>② 拆多面板(最高)</th>" +
-      "<th style='text-align:right'>单位数</th><th>多面板条款</th><th style='text-align:right'>较高者</th></tr></thead><tbody>"
+      "<th style='text-align:right'>① 单面板合计</th><th style='text-align:right'>② 拆多面板合计</th>" +
+      "<th style='text-align:right'>单位数</th><th>多面板条款</th></tr></thead><tbody>"
     : "<table><thead><tr><th>省份</th><th style='text-align:right'>主项单价</th><th style='text-align:right'>加收/扩展</th>" +
       "<th style='text-align:right'>综合单价</th><th style='text-align:right'>计价数量</th><th>适用规则</th>" +
       "<th style='text-align:right'>合计(元)</th><th style='text-align:right'>每项均值</th></tr></thead><tbody>";
@@ -732,11 +745,12 @@ function renderResults() {
       "<td class='num'>" + money(r.P) + "</td>" +
       "<td class='num'>" + (r.subSum ? money(r.subSum) : "—") + "</td>";
     if (isPanel) {
-      th += "<td class='num'>" + dash(r.single) + "</td>" +
-        "<td class='num " + cls + "'>" + dash(r.multi) + "</td>" +
+      const c1 = (r.single !== null && r.single !== undefined && r.single === minSingle) ? "best" : "";
+      const c2 = (r.multi !== null && r.multi !== undefined && r.multi === minMulti) ? "best" : "";
+      th += "<td class='num " + c1 + "'>" + dash(r.single) + "</td>" +
+        "<td class='num " + c2 + "'>" + dash(r.multi) + "</td>" +
         "<td class='num'>" + r.qty + "</td>" +
-        "<td style='font-size:11.5px;color:var(--sub)'>" + ruleText(r) + "</td>" +
-        "<td class='num'>" + dash(r.total) + "</td></tr>";
+        "<td style='font-size:11.5px;color:var(--sub)'>" + ruleText(r) + "</td></tr>";
     } else {
       th += "<td class='num'>" + money(r.Pc) + "</td>" +
         "<td class='num'>" + r.qty + "</td>" +
@@ -802,23 +816,23 @@ function metaRows() {
   ];
 }
 function sortedResults() {
-  return [...state.provs].map(p => calc(p))
-    .sort((a, b) => (a.total === null ? 1e18 : a.total) - (b.total === null ? 1e18 : b.total));
+  return [...state.provs].map(p => calc(p)).sort((a, b) => sortVal(a) - sortVal(b));
 }
 function exportCompare() {
   if (!state.provs.size) { alert("请至少选择一个省份"); return; }
   const it = curItem(), res = sortedResults();
   const rows = metaRows();
   if (it.mode === "panel") {
-    rows.push(["省份", "主项单价(元)", "加收/扩展合计(元)", "①单面板合计(元)", "②拆多面板最高(元)",
-               "计价单位数", "拆成面板数", "两者较高(元)", "每项均值(元)", "加收/扩展适用口径", "适用规则", "备注"]);
+    rows.push(["省份", "主项单价(元)", "加收/扩展合计(元)", "①单面板合计(元)", "②拆多面板合计(元)",
+               "计价单位数", "拆成面板数", "每项均值-单面板(元)", "每项均值-多面板(元)",
+               "加收/扩展适用口径", "适用规则", "备注"]);
     res.forEach(r => {
-      const hi = r.total === null ? "" : r.total;
       rows.push([r.prov, r.P, r.subSum || 0,
                  r.single === null || r.single === undefined ? "" : r.single,
                  r.multi === null || r.multi === undefined ? "" : r.multi,
-                 r.effN, r.kPanels, hi,
-                 hi === "" ? "" : r2(hi / state.n),
+                 r.effN, r.kPanels,
+                 r.single === null || r.single === undefined ? "" : r2(r.single / state.n),
+                 r.multi === null || r.multi === undefined ? "" : r2(r.multi / state.n),
                  it.subs && it.subs.some(s => state.subs.has(s.seq)) ? "每次检测加计一次" : "无",
                  ruleText(r), r.warn.join("；")]);
     });
@@ -844,7 +858,6 @@ function exportDetail() {
     if (it.mode === "panel") {
       rows.push([r.prov, "① 单面板合计", (r.single === null || r.single === undefined) ? "无法测算" : money(r.single) + " 元"]);
       rows.push([r.prov, "② 拆多面板合计", (r.multi === null || r.multi === undefined) ? "无法测算" : money(r.multi) + " 元"]);
-      rows.push([r.prov, "两者较高", r.total === null ? "未设此项" : money(r.total) + " 元"]);
     } else {
       rows.push([r.prov, "— 合计（" + r.qty + "）", r.total === null ? "未设此项" : money(r.total) + " 元"]);
     }
@@ -902,6 +915,11 @@ function showTab(name) {
 }
 tabs.forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 if (location.hash === "#calc") showTab("calc");
+/* 独立单页版没有查询子页，直接显示本模块 */
+if (!document.getElementById("panelQuery")) {
+  const self = document.getElementById("calcPanel");
+  if (self) self.hidden = false;
+}
 
 renderControls();
 refresh();
