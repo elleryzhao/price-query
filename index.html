@@ -401,7 +401,7 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
             <li><b>同一批靶标有两种上机口径，分别给价</b>：
               <br>① 单面板集中检测：全部靶标装在 1 个面板内，按「单个面板每增 X 个，按 Y% 叠加」计价，受「每面板收费不超过 A 元」约束；
               <br>② 拆成多面板：每面板满一个基础单位，按「每增加一个面板按 Y% 叠加」计价，受单次封顶与面板数上限约束。</li>
-            <li>各省多面板条款分四类：写「按一个面板计费」的（如江西、北京、河北），拆面板不加价；写「按面板数量收费」的（如山东 188），每面板收全价；写「每增一个面板按 X%」的按比例；只写「按一定比例、各地定封顶线」的标为不可算。</li>
+            <li>各省多面板条款分四类：写「按一个面板计费」的（如江西、北京、河北、内蒙古、河南、天津、贵州、广西、海南），拆成几个面板都折回 1 个面板计费，价格与① 单面板合计相同；写「按面板数量收费」的（如山东 188），每面板收全价；写「每增一个面板按 X%」的按比例；只写「按一定比例、各地定封顶线」的标为不可算。</li>
             <li>两套口径常不等价（如浙江 190、150 种：单面板 600 元，拆 3 个面板 750 元），页面把两个价格<b>并列列出</b>，不合成单一「较高者」数字，实际按实验室上机方式取用。</li>
           </ol>
           <b>四、项目级封顶</b>
@@ -543,7 +543,14 @@ function calc(prov) {
 
   /* 方案一：全部靶标集中在 1 个面板内 */
   let single = null, singleNote = "";
-  if (inc === null || inc === undefined) {
+  if (units <= 1) {
+    /* 只满 1 个计价单位：不产生面板增量，增量条款未知也按基础价 */
+    single = P;
+    if (opt.cap && capO != null && single > capO) single = capO;
+    out.rows.push({ k: "① 单面板集中检测（1 个面板装 " + effN + " 个）", strong: true,
+      v: "只满 1 个计价单位，按基础价 " + money(P) + " 元" + (single !== P ? " → 单次封顶 " + money(single) : "") });
+    out.single = single;
+  } else if (inc === null || inc === undefined) {
     out.warn.push("单面板增量比例原文未定量（" + ((it.incText || {})[prov] || "按一定比例，各地定封顶线") + "）");
     out.rows.push({ k: "① 单面板集中检测", v: "原文未给可算比例，需按当地规定", cap: true });
   } else {
@@ -560,11 +567,17 @@ function calc(prov) {
   if (mu.maxPanels) kPanels = Math.min(kPanels, mu.maxPanels);
   const ratio = mu.ratio;
   if (kPanels <= 1) {
-    multiV = P;
-    out.rows.push({ k: "② 只用到 1 个面板", v: "与单面板同为 " + money(P) + " 元（未产生面板增量）", strong: false });
+    /* 只用到 1 个面板＝与单面板同价 */
+    multiV = (single !== null ? single : (units > 1 ? null : P));
+    out.rows.push({ k: "② 只用到 1 个面板", v: single === null && units > 1
+      ? "按 1 个面板计，但单面板增量原文未定量，金额无法测算"
+      : "按 1 个面板计，取单面板合计 " + money(multiV) + " 元", strong: false });
   } else if (mu.type === "zero") {
-    multiV = P;
-    out.rows.push({ k: "② 拆成 " + kPanels + " 个面板", v: "原文「多个面板按一个面板计费」→ 仍收 " + money(P) + " 元", strong: true });
+    /* 原文「多个面板按一个面板计费」→ 折回 1 个面板，价格等同单面板合计 */
+    multiV = single;
+    out.rows.push({ k: "② 拆成 " + kPanels + " 个面板", strong: true, v: single === null
+      ? "原文「多个面板按一个面板计费」→ 折回 1 个面板；但单面板增量原文未定量，金额同样无法测算"
+      : "原文「多个面板按一个面板计费」→ 折回 1 个面板计费，与① 单面板合计同为 " + money(single) + " 元" });
   } else if (mu.type === "full") {
     multiV = r2(P * kPanels);
     out.rows.push({ k: "② 拆成 " + kPanels + " 个面板", v: money(P) + " × " + kPanels + " = " + money(multiV) + " 元（按面板数量收费）", strong: true });
@@ -627,7 +640,7 @@ function ruleText(r) {
     const inc = it.inc ? it.inc[r.prov] : null;
     parts.push((inc === null || inc === undefined) ? "单面板增量原文未定" : "单面板 +" + money(inc) + "/单位");
     const mu = (it.multi && it.multi[r.prov]) || { type: "none" };
-    if (mu.type === "zero") parts.push("多面板按 1 个面板计");
+    if (mu.type === "zero") parts.push("多面板折回 1 个面板计（=单面板）");
     else if (mu.type === "full") parts.push("多面板按面板数 ×全价");
     else if (mu.type === "ratio") parts.push("多面板 +" + Math.round(mu.ratio * 100) + "%/面板" + (mu.cap ? " ≤" + money(mu.cap) : ""));
     else if (mu.type === "amount") parts.push("多面板 +" + money(mu.ratio) + " 元/面板" + (mu.cap ? " ≤" + money(mu.cap) : ""));
