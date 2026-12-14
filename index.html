@@ -361,8 +361,10 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
         <div class="card-h">
           <span id="cresTitle">计算结果</span>
           <span class="expbar">
-            <button type="button" id="cexpCmp">导出对比 CSV</button>
-            <button type="button" id="cexpDet">导出明细 CSV</button>
+            <button type="button" id="cexpCmp">对比 Excel</button>
+            <button type="button" id="cexpDet">明细 Excel</button>
+            <button type="button" id="cexpCmpCsv">对比 CSV</button>
+            <button type="button" id="cexpDetCsv">明细 CSV</button>
             <button type="button" id="cexpPrint">打印 / 存 PDF</button>
           </span>
         </div>
@@ -410,9 +412,11 @@ tbody td.note-c{background:var(--orange-l);white-space:normal;text-align:left;fo
           </ol>
           <b>五、导出</b>
           <ol>
-            <li>「导出对比 CSV」一省一行：按项计价的给主项单价、加收/扩展合计、综合单价、计价数量、折扣、合计、适用规则；
+            <li><b>Excel（.xlsx）</b>为排版版：首行标题跨列合并、表头深蓝底白字、全表细边框、按内容自适应列宽、行高 20、表头冻结并带筛选；
+              对比表一省一行，明细表逐省逐行给出算式。</li>
+            <li>对比表口径：按项计价的给主项单价、加收/扩展合计、综合单价、计价数量、折扣、合计、适用规则；
               测序类给主项单价、加收/扩展合计、① 单面板合计、② 拆多面板合计、单位数与两者各自的每项均值。</li>
-            <li>「导出明细 CSV」逐省逐行给出算式，便于复核。</li>
+            <li><b>CSV</b> 为纯文本（UTF-8 BOM），便于导入其他系统；CSV 格式本身不承载列宽、行高与配色，需要排版请用 Excel 版。</li>
           </ol>
           <div class="rule">本页为按原文字面的测算工具，不替代各省正式价格文件。实际收费以当地医保部门公布的项目价格与计价说明为准。</div>
         </div>
@@ -804,6 +808,222 @@ function csvDownload(rows, name) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 1500);
 }
+
+/* ---------- XLSX 导出（内置最小生成器：列宽/行高/表头底色/冻结/筛选/合并标题） ---------- */
+const CRCT = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(u8) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = CRCT[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+const utf8 = s => new TextEncoder().encode(s);
+function zipStore(files) {
+  const w2 = v => [v & 255, (v >>> 8) & 255];
+  const w4 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+  const chunks = [], cd = [];
+  let off = 0;
+  files.forEach(f => {
+    const nb = utf8(f.name), db = f.data, crc = crc32(db);
+    const hdr = [].concat(w4(0x04034b50), w2(20), w2(0x0800), w2(0), w2(0), w2(0x0021),
+      w4(crc), w4(db.length), w4(db.length), w2(nb.length), w2(0));
+    const head = new Uint8Array(hdr.length + nb.length);
+    head.set(hdr, 0); head.set(nb, hdr.length);
+    chunks.push(head, db);
+    cd.push({ name: nb, crc: crc, size: db.length, off: off });
+    off += head.length + db.length;
+  });
+  const cdStart = off;
+  let cdLen = 0;
+  cd.forEach(c => {
+    const rec = [].concat(w4(0x02014b50), w2(20), w2(20), w2(0x0800), w2(0), w2(0), w2(0x0021),
+      w4(c.crc), w4(c.size), w4(c.size), w2(c.name.length), w2(0), w2(0), w2(0), w2(0),
+      w4(0), w4(c.off));
+    const b = new Uint8Array(rec.length + c.name.length);
+    b.set(rec, 0); b.set(c.name, rec.length);
+    chunks.push(b); cdLen += b.length;
+  });
+  chunks.push(new Uint8Array([].concat(w4(0x06054b50), w2(0), w2(0), w2(cd.length), w2(cd.length),
+    w4(cdLen), w4(cdStart), w2(0))));
+  const total = chunks.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  let p = 0;
+  chunks.forEach(c => { out.set(c, p); p += c.length; });
+  return out;
+}
+function xmlEsc(v) {
+  return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function colName(i) {
+  let s = "", n = i + 1;
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+function dispLen(v) {
+  const s = (v === null || v === undefined) ? "" : String(typeof v === "number" ? money(v) : v);
+  let w = 0;
+  for (let i = 0; i < s.length; i++) w += (s.charCodeAt(i) > 255 ? 2 : 1);
+  return w;
+}
+const XLSX_CT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+  '<Default Extension="xml" ContentType="application/xml"/>' +
+  '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+  '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+  '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+  '</Types>';
+const XLSX_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+  '</Relationships>';
+const XLSX_WB = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+  '<sheets><sheet name="联检计价" sheetId="1" r:id="rId1"/></sheets></workbook>';
+const XLSX_WB_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+  '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+  '</Relationships>';
+const XLSX_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.##"/></numFmts>' +
+  '<fonts count="6">' +
+  '<font><sz val="10"/><color rgb="FF1F2A37"/><name val="微软雅黑"/></font>' +
+  '<font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="微软雅黑"/></font>' +
+  '<font><b/><sz val="13"/><color rgb="FF0E5392"/><name val="微软雅黑"/></font>' +
+  '<font><b/><sz val="9.5"/><color rgb="FF6B7A8C"/><name val="微软雅黑"/></font>' +
+  '<font><sz val="10"/><color rgb="FF1F2A37"/><name val="微软雅黑"/></font>' +
+  '<font><b/><sz val="10"/><color rgb="FF0E5392"/><name val="微软雅黑"/></font>' +
+  '</fonts>' +
+  '<fills count="4">' +
+  '<fill><patternFill patternType="none"/></fill>' +
+  '<fill><patternFill patternType="gray125"/></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FF0E5392"/><bgColor indexed="64"/></patternFill></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFF4F7FA"/><bgColor indexed="64"/></patternFill></fill>' +
+  '</fills>' +
+  '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+  '<border><left style="thin"><color rgb="FFC9D6E2"/></left><right style="thin"><color rgb="FFC9D6E2"/></right>' +
+  '<top style="thin"><color rgb="FFC9D6E2"/></top><bottom style="thin"><color rgb="FFC9D6E2"/></bottom><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="8">' +
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="4" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' +
+  '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' +
+  '<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' +
+  '<xf numFmtId="164" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+  '<xf numFmtId="0" fontId="5" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>' +
+  '</cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+  '</styleSheet>';
+function sheetXml(rows, kinds, opt) {
+  opt = opt || {};
+  const nCols = Math.max.apply(null, rows.map(r => r.length || 1));
+  const widths = [];
+  for (let c = 0; c < nCols; c++) {
+    let w = 7;
+    rows.forEach((r, i) => {
+      /* 表头与数据行决定列宽；说明区（meta）文字长，任其溢出，不撑列 */
+      if (kinds[i] !== "head" && kinds[i] !== "body") return;
+      if (r[c] === undefined || r[c] === null || r[c] === "") return;
+      w = Math.max(w, dispLen(r[c]) + 3);
+    });
+    widths.push(Math.min(46, Math.round(w)));
+  }
+  const headIdx = kinds.indexOf("head");
+  /* 按列宽与文字量估算行高，避免长规则文字被压成一行 */
+  const heights = rows.map((r, i) => {
+    const k = kinds[i];
+    if (k === "title") return 30;
+    if (k === "head") return 26;
+    if (k === "blank") return 9;
+    if (k !== "body") return 20;
+    let lines = 1;
+    r.forEach((v, ci) => {
+      if (v === null || v === undefined || v === "") return;
+      const avail = Math.max(4, (widths[ci] || 10) - 2);
+      lines = Math.max(lines, Math.ceil(dispLen(v) / avail));
+    });
+    return Math.max(20, Math.min(96, 14 * lines + 8));
+  });
+  const lastRow = rows.length;
+  let s = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
+    '<dimension ref="A1:' + colName(nCols - 1) + lastRow + '"/>' +
+    '<sheetViews><sheetView workbookViewId="0">';
+  if (headIdx >= 0) {
+    s += '<pane ySplit="' + (headIdx + 1) + '" topLeftCell="A' + (headIdx + 2) + '" activePane="bottomLeft" state="frozen"/>';
+  }
+  s += '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/><cols>';
+  widths.forEach((w, i) => { s += '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; });
+  s += '</cols><sheetData>';
+  rows.forEach((r, ri) => {
+    const k = kinds[ri];
+    const ht = heights[ri];
+    s += '<row r="' + (ri + 1) + '" ht="' + ht + '" customHeight="1">';
+    r.forEach((v, ci) => {
+      const ref = colName(ci) + (ri + 1);
+      const empty = (v === null || v === undefined || v === "");
+      if (empty) {
+        if (k === "head") s += '<c r="' + ref + '" s="4"/>';
+        else if (k === "body") s += '<c r="' + ref + '" s="5"/>';
+        return;
+      }
+      if (k === "title") { s += '<c r="' + ref + '" s="1" t="inlineStr"><is><t>' + xmlEsc(v) + '</t></is></c>'; return; }
+      if (k === "meta") {
+        s += '<c r="' + ref + '" s="' + (ci === 0 ? 2 : 3) + '" t="inlineStr"><is><t>' + xmlEsc(v) + '</t></is></c>';
+        return;
+      }
+      if (k === "head") { s += '<c r="' + ref + '" s="4" t="inlineStr"><is><t>' + xmlEsc(v) + '</t></is></c>'; return; }
+      const isNum = (typeof v === "number" && isFinite(v));
+      let st = isNum ? 6 : 5;
+      if (ci === 0 && !isNum && opt.boldRows && opt.boldRows.has(ri)) st = 7;
+      if (isNum) s += '<c r="' + ref + '" s="' + st + '"><v>' + v + '</v></c>';
+      else s += '<c r="' + ref + '" s="' + st + '" t="inlineStr"><is><t>' + xmlEsc(v) + '</t></is></c>';
+    });
+    s += '</row>';
+  });
+  s += '</sheetData>';
+  if (headIdx >= 0 && opt.filter !== false) s += '<autoFilter ref="A' + (headIdx + 1) + ':' + colName(nCols - 1) + lastRow + '"/>';
+  if (kinds[0] === "title") s += '<mergeCells count="1"><mergeCell ref="A1:' + colName(nCols - 1) + '1"/></mergeCells>';
+  s += '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>';
+  return s;
+}
+function xlsxDownload(rows, name, opt) {
+  const headIdx = rows.findIndex(r => r && r[0] === "省份");
+  const kinds = rows.map((r, i) => {
+    if (i === 0) return "title";
+    if (i === headIdx) return "head";
+    if (!r || !r.length) return "blank";
+    return (headIdx < 0 || i < headIdx) ? "meta" : "body";
+  });
+  const files = [
+    { name: "[Content_Types].xml", data: utf8(XLSX_CT) },
+    { name: "_rels/.rels", data: utf8(XLSX_RELS) },
+    { name: "xl/workbook.xml", data: utf8(XLSX_WB) },
+    { name: "xl/_rels/workbook.xml.rels", data: utf8(XLSX_WB_RELS) },
+    { name: "xl/styles.xml", data: utf8(XLSX_STYLES) },
+    { name: "xl/worksheets/sheet1.xml", data: utf8(sheetXml(rows, kinds, opt)) }
+  ];
+  const blob = new Blob([zipStore(files)],
+    { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1500);
+}
 function metaRows() {
   const it = curItem();
   const subs = (it.subs || []).filter(s => state.subs.has(s.seq)).map(s => s.name);
@@ -823,7 +1043,7 @@ function metaRows() {
 function sortedResults() {
   return [...state.provs].map(p => calc(p)).sort((a, b) => sortVal(a) - sortVal(b));
 }
-function exportCompare() {
+function exportCompare(fmt) {
   if (!state.provs.size) { alert("请至少选择一个省份"); return; }
   const it = curItem(), res = sortedResults();
   const rows = metaRows();
@@ -852,14 +1072,19 @@ function exportCompare() {
                  ruleText(r), r.warn.join("；")]);
     });
   }
-  csvDownload(rows, "联检计价_对比_" + it.seq + "_" + state.n + "项_" + stamp() + ".csv");
+  const base = "联检计价_对比_" + it.seq + "_" + state.n + "项_" + stamp();
+  if (fmt === "csv") csvDownload(rows, base + ".csv");
+  else xlsxDownload(rows, base + ".xlsx", {});
 }
-function exportDetail() {
+function exportDetail(fmt) {
   if (!state.provs.size) { alert("请至少选择一个省份"); return; }
   const it = curItem(), res = sortedResults();
   const rows = metaRows();
   rows.push(["省份", "行项目", "金额 / 说明"]);
+  const bold = new Set();
+  let prevProv = null;
   res.forEach(r => {
+    if (r.prov !== prevProv) { bold.add(rows.length); prevProv = r.prov; }
     if (it.mode === "panel") {
       rows.push([r.prov, "① 单面板合计", (r.single === null || r.single === undefined) ? "无法测算" : money(r.single) + " 元"]);
       rows.push([r.prov, "② 拆多面板合计（" + r.kPanels + " 个面板）", (r.multi === null || r.multi === undefined) ? "无法测算" : money(r.multi) + " 元"]);
@@ -870,7 +1095,9 @@ function exportDetail() {
     if (r.warn.length) rows.push([r.prov, "提示", r.warn.join("；")]);
     rows.push([]);
   });
-  csvDownload(rows, "联检计价_明细_" + it.seq + "_" + state.n + "项_" + stamp() + ".csv");
+  const base = "联检计价_明细_" + it.seq + "_" + state.n + "项_" + stamp();
+  if (fmt === "csv") csvDownload(rows, base + ".csv");
+  else xlsxDownload(rows, base + ".xlsx", { filter: false, boldRows: bold });
 }
 
 /* ---------- 事件 ---------- */
@@ -904,8 +1131,10 @@ $("compare").addEventListener("click", e => {
   const tr = e.target.closest("tr[data-p]"); if (!tr) return;
   state.focus = tr.dataset.p; renderResults();
 });
-$("expCmp").addEventListener("click", exportCompare);
-$("expDet").addEventListener("click", exportDetail);
+$("expCmp").addEventListener("click", () => exportCompare("xlsx"));
+$("expDet").addEventListener("click", () => exportDetail("xlsx"));
+$("expCmpCsv").addEventListener("click", () => exportCompare("csv"));
+$("expDetCsv").addEventListener("click", () => exportDetail("csv"));
 $("expPrint").addEventListener("click", () => window.print());
 
 /* ---------- 子页切换 ---------- */
